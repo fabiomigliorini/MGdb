@@ -23,8 +23,13 @@ update tblnotafiscal
 set nfeinutilizacao = '999', nfedatainutilizacao = '2018-12-28'
 where emitida = true and nfeinutilizacao is null and nfeautorizacao is null and nfecancelamento is null;
 
---altera email clientes para envio xml
-update tblpessoa set email = 'nfe@mgpapelaria.com.br', emailnfe = null, emailcobranca = null;
+--troca o email de todo mundo pelo do suporte: ninguem (cliente, fornecedor,
+--colaborador) recebe por engano email mandado pelo dev (nota, boleto, cobranca, documento)
+update tblpessoaemail set email = 'suporte@mgpapelaria.com.br';
+update tblpessoa set email = 'suporte@mgpapelaria.com.br' where nullif(trim(email), '') is not null;
+update tblpessoa set emailnfe = 'suporte@mgpapelaria.com.br' where nullif(trim(emailnfe), '') is not null;
+update tblpessoa set emailcobranca = 'suporte@mgpapelaria.com.br' where nullif(trim(emailcobranca), '') is not null;
+update tblpessoacartao set email = 'suporte@mgpapelaria.com.br' where nullif(trim(email), '') is not null;
 
 --altera senha para "baseteste"
 update tblusuario set senha = '$1$k8wt4L/C$/xxhrvZ2z4DroCR6dUszJ/';
