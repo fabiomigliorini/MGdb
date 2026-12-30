@@ -1,11 +1,21 @@
 
 services:
     mgdb:
-        image: "postgres:14.1-alpine"
+        image: "postgres:14.25-alpine"
         restart: unless-stopped
+        # tempo para o banco fechar direito; o padrao do docker mata em 10s
+        stop_grace_period: 2m
 
         mem_limit: 24g
         cpus: 24
+        # memoria das consultas paralelas; o padrao do docker e 64mb
+        shm_size: 2gb
+
+        logging:
+            driver: json-file
+            options:
+                max-size: "50m"
+                max-file: "5"
 
         environment:
             POSTGRES_PASSWORD: postgres

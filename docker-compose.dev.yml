@@ -1,7 +1,9 @@
 services:
     mgdb:
-        image: "postgres:14.1-alpine"
+        image: "postgres:14.25-alpine"
         restart: unless-stopped
+        # memoria das consultas paralelas; o padrao do docker e 64mb
+        shm_size: 2gb
         environment:
             POSTGRES_PASSWORD: postgres
             TZ: America/Cuiaba
