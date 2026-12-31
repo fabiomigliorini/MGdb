@@ -34,7 +34,8 @@ until $COMPOSE exec -T mgdb pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; 
 echo; echo "VOLTANDO O BACKUP (uns 15 minutos)"
 time zcat "tmp/$BACKUP" | $COMPOSE exec -T \
   -e PGOPTIONS="-c maintenance_work_mem=256MB -c max_parallel_maintenance_workers=2 -c synchronous_commit=off" \
-  mgdb psql -q -U postgres >/dev/null 2>tmp/erros.log
+  mgdb psql -q -e -U postgres 2>tmp/erros.log \
+  | sed -unE 's/^COPY ([^ ]+) .*/dados   \1/p; s/^CREATE (UNIQUE )?INDEX ([^ ]+) .*/indice  \2/p; s/^ *ADD CONSTRAINT ([^ ]+) .*/chave   \1/p; s/^REFRESH MATERIALIZED VIEW ([^;]+).*/visao   \1/p'
 if grep -E "ERROR|FATAL" tmp/erros.log | grep -v 'role "postgres" already exists'; then
   echo "*** O BACKUP VOLTOU COM OS ERROS ACIMA (tmp/erros.log) ***"
   exit 1
