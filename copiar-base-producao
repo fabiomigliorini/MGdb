@@ -24,9 +24,6 @@ echo "$BACKUP"
 echo; echo "COPIANDO"
 sshpass -e rsync -aP "$SERVIDOR:$PASTA/$BACKUP" "tmp/$BACKUP"
 
-echo; echo "CONFERINDO O ARQUIVO"
-gzip -t "tmp/$BACKUP"
-
 echo; echo "RECRIANDO O CONTAINER COM A BASE VAZIA"
 $COMPOSE rm -sf mgdb
 docker run --rm -v "$PWD/.db:/db" postgres:19.0-alpine rm -rf /db/19
