@@ -1,83 +1,59 @@
 #!/bin/bash
+# Baixa o ultimo backup da producao e volta no Postgres desta maquina.
+# Apaga so' a base do 19 (.db/19); a do 14, em .db/data, nao e' tocada.
+# As senhas de todos os usuarios do banco local viram SENHA_DEV.
+set -e -o pipefail
+cd "$(dirname "$0")"
 
-BASEDIR=$(dirname "$0")
-TMPDIR=/opt/www/MGdb/tmp
-mkdir -p $TMPDIR
+SENHA_DEV='env@dev'
+SERVIDOR=super@mercurio.mgpapelaria.com.br
+PASTA=/mnt/backup/mercurio/postgres
+COMPOSE="docker compose -f docker-compose.dev.yml"
+trap 'echo; echo "*** DEU ERRO, PAROU AQUI ***"' ERR
+mkdir -p tmp
 
-echo
-echo "Digite a senha do super@mercurio"
-read -s SSHPASS
-echo
-echo
+read -rsp "Senha do $SERVIDOR: " SSHPASS; echo
+export SSHPASS
 
-echo "DESCOBRINDO ULTIMO BACKUP (senha super@mercurio)"
-BACKUP=$(sshpass -p "$SSHPASS" ssh -o StrictHostKeyChecking=no super@mercurio.mgpapelaria.com.br "ls -1 -t /mnt/backup/mercurio/postgres | head -1")
-if [ $? != 0 ] ; then
-  echo erro
-  exit
+echo; echo "DESCOBRINDO ULTIMO BACKUP"
+# so' os terminados: os FAZENDO_ e FALHOU_ ficam de fora
+BACKUP=$(sshpass -e ssh -o StrictHostKeyChecking=no $SERVIDOR "cd $PASTA && ls -1t Backup*.gz | head -1")
+[ -n "$BACKUP" ]
+echo "$BACKUP"
+
+echo; echo "COPIANDO"
+sshpass -e rsync -aP "$SERVIDOR:$PASTA/$BACKUP" "tmp/$BACKUP"
+
+echo; echo "CONFERINDO O ARQUIVO"
+gzip -t "tmp/$BACKUP"
+
+echo; echo "RECRIANDO O CONTAINER COM A BASE VAZIA"
+$COMPOSE rm -sf mgdb
+docker run --rm -v "$PWD/.db:/db" postgres:19.0-alpine rm -rf /db/19
+./start-dev
+# por 127.0.0.1 so' responde depois que a imagem termina de criar a base
+until $COMPOSE exec -T mgdb pg_isready -q -h 127.0.0.1 -U postgres; do sleep 1; done
+
+echo; echo "VOLTANDO O BACKUP (uns 15 minutos)"
+time zcat "tmp/$BACKUP" | $COMPOSE exec -T \
+  -e PGOPTIONS="-c maintenance_work_mem=256MB -c max_parallel_maintenance_workers=2 -c synchronous_commit=off" \
+  mgdb psql -q -U postgres >/dev/null 2>tmp/erros.log
+if grep -E "ERROR|FATAL" tmp/erros.log | grep -v 'role "postgres" already exists'; then
+  echo "*** O BACKUP VOLTOU COM OS ERROS ACIMA (tmp/erros.log) ***"
+  exit 1
 fi
-echo $BACKUP
-echo
-echo
 
-echo "COPIANDO ULTIMO BACKUP (senha super@mercurio)"
-sshpass -p "$SSHPASS" rsync -avP super@mercurio.mgpapelaria.com.br:/mnt/backup/mercurio/postgres/$BACKUP $TMPDIR/$BACKUP --progress
-if [ $? != 0 ] ; then
-  echo erro
-  exit
-fi
-echo
-echo
+echo; echo "AJUSTANDO CADASTROS PARA MODO DESENVOLVIMENTO"
+$COMPOSE exec -T mgdb psql -q -v ON_ERROR_STOP=1 -U postgres -d mgsis -f /opt/www/MGdb/ajusta-cadastros.sql
 
-echo "PARANDO CONTAINER"
-./$BASEDIR/stop
-if [ $? != 0 ] ; then
-  echo erro
-  exit
-fi
-echo
-echo
+echo; echo "ATUALIZANDO ESTATISTICAS"
+$COMPOSE exec -T mgdb vacuumdb -q -a -Z -U postgres
 
-echo "LIMPANDO CONTAINER (senha sudo maquina local)"
-sudo rm -rf ./$BASEDIR/.db
-if [ $? != 0 ] ; then
-  echo erro
-  exit
-fi
-echo
-echo
+echo; echo "TROCANDO AS SENHAS DO BANCO PARA $SENHA_DEV"
+# por ultimo: ate' aqui os sistemas nao entram na base pela metade
+$COMPOSE exec -T mgdb psql -q -v ON_ERROR_STOP=1 -v senha="$SENHA_DEV" -U postgres <<'SQL'
+select format('alter role %I password %L', rolname, :'senha') from pg_roles where rolcanlogin \gexec
+SQL
 
-echo "INICIANDO CONTAINER"
-./$BASEDIR/start-dev
-if [ $? != 0 ] ; then
-  echo erro
-  exit
-fi
-echo
-echo
-
-echo "ESPERANDO 5 SEGUNDOS PARA CONTANER TERMINAR DE CARREGAR"
-sleep 5
-echo
-echo
-
-echo "AJUSTANDO PG_HBA.CONF PARA MD5"
-docker compose exec mgdb su - postgres -c "sed -i 's/^host all all all scram-sha-256\$/#&/' /var/lib/postgresql/data/pg_hba.conf && echo 'host all all all md5' >> /var/lib/postgresql/data/pg_hba.conf && psql -c 'select pg_reload_conf()'"
-echo
-echo
-
-echo "VOLTANDO BACKUP"
-docker compose exec mgdb su - postgres -c "zcat $TMPDIR/$BACKUP | psql"
-
-echo
-echo
-
-echo "REMOVENDO ARQUIVO TEMPORARIO DO BACKUP"
-rm -f $TMPDIR/$BACKUP
-echo
-echo
-
-echo "AJUSTANDO CADASTROS PARA MODO DESENVOLVIMENTO"
-docker compose exec mgdb su - postgres -c "psql -U mgsis -f /opt/www/MGdb/ajusta-cadastros.sql"
-echo
-echo
+rm -f "tmp/$BACKUP" tmp/erros.log
+echo; echo "PRONTO"
